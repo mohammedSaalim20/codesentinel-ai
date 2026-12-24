@@ -100,9 +100,9 @@ Track score trends across commits and compare previous scans per repository.
 | Layer | Technologies |
 | --- | --- |
 | **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS 4, Plotly.js (`plotly.js-dist-min`), Lucide Icons, Motion |
-| **Backend** | Node.js 20+, Express 4, TypeScript (`tsx`), Multer, PDFKit |
-| **Auth & Security Rules** | Firebase Auth (Google Sign-In), `firebase-admin/auth` (`verifyIdToken`), hardened `firestore.rules` |
-| **AI & Advisories** | `@google/genai` (free-tier Gemini models), live **OSV.dev** batch API |
+| **Backend** | Python 3.12+, FastAPI, Uvicorn, Pydantic, HTTPX, ReportLab (PDF), `cryptography` |
+| **Auth & Security Rules** | Firebase Auth (Google Sign-In) + local `scrypt`/HMAC accounts, `firebase-admin` (`verify_id_token`), hardened `firestore.rules` |
+| **AI & Advisories** | `google-genai` Python SDK (free-tier Gemini models), live **OSV.dev** batch API |
 | **Persistence** | Local metadata-only JSON store (`data/codesentinel-store.json`) + optional Firestore user profile sync |
 
 ---
@@ -110,11 +110,25 @@ Track score trends across commits and compare previous scans per repository.
 ## Requirements & Running Locally
 
 ### Prerequisites
-- **Node.js 20+** and `npm` (or `bun`)
+- **Python 3.11+** (tested with 3.12) and `pip` (or `uv`)
+- **Node.js 20+** and `npm` (for the React + Vite frontend)
 - A free **Gemini API key** from Google AI Studio (optional if you only use static scanning, Zero-Pull ingestion, and Architecture Maps)
 - A **Firebase project** with Google Sign-In enabled (already configured in `firebase-applet-config.json` in this workspace)
 
 ### 1. Install Dependencies
+
+**Python backend:**
+```bash
+python -m venv backend/.venv
+# Windows PowerShell:
+backend\.venv\Scripts\activate
+# macOS / Linux:
+# source backend/.venv/bin/activate
+
+pip install -r backend/requirements.txt
+```
+
+**Frontend:**
 ```bash
 npm install
 ```
@@ -130,8 +144,9 @@ cp .env.example .env
 | `GEMINI_API_KEY` | For AI features | Server-side Gemini API key (free tier supported). Never exposed to the browser. |
 | `APP_URL` | Optional | Public base URL of the app (used when generating Zero-Pull CI/CD workflow snippets). |
 | `TOKEN_ENCRYPTION_KEY` | Optional | 64-character hex string (32 bytes) used to encrypt in-memory GitHub PATs with AES-256-GCM. |
+| `SESSION_SECRET` | Optional | Secret key used to sign local username/password session tokens (`cs_sess_*`). |
 | `GITHUB_TOKEN` | Optional | Default server-side GitHub Personal Access Token to raise GitHub API rate limits. |
-| `PORT` | Optional | Server port (defaults to `3000`). |
+| `PORT` | Optional | Backend server port (defaults to `8000`). |
 
 ### 3. Firebase Google Auth Configuration
 - Ensure `firebase-applet-config.json` contains your Firebase web config (`projectId`, `apiKey`, `authDomain`, `firestoreDatabaseId`, etc.).
@@ -139,32 +154,44 @@ cp .env.example .env
 - Review `firestore.rules` before sharing the app broadly.
 
 ### 4. Start in Development Mode
-Runs the full-stack Express API + Vite dev middleware on port **3000**:
+Run the Python FastAPI backend (port **8000**) and Vite frontend (port **5173**) in two terminals. Vite automatically proxies `/api/*` requests to `http://127.0.0.1:8000`:
+
+**Terminal 1 — Python FastAPI backend:**
+```bash
+backend\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
+# Or if the venv is activated:
+npm run dev:backend
+```
+
+**Terminal 2 — React + Vite frontend:**
 ```bash
 npm run dev
 ```
-Open `http://localhost:3000` and click **Continue with Google**.
+
+Interactive FastAPI OpenAPI docs are available at `http://localhost:8000/docs`.
 
 ### 5. Type-Check, Build & Run Production
 ```bash
-# TypeScript validation
+# TypeScript validation (frontend)
 npm run lint
 
 # Build client bundle into dist/
 npm run build
 
-# Start production server
+# Start FastAPI server (serves both /api and built dist/ SPA)
 npm start
 ```
 
 ### Available npm Scripts
 | Script | Purpose |
 | --- | --- |
-| `npm run dev` | Starts Express + Vite middleware on port 3000 via `tsx server.ts` |
+| `npm run dev` | Starts Vite dev server with `/api` proxy to FastAPI on port 8000 |
+| `npm run dev:backend` | Starts FastAPI with hot reload (`uvicorn app.main:app --app-dir backend --reload`) |
 | `npm run build` | Compiles frontend assets to `dist/` with Vite |
-| `npm start` | Starts the Node.js server (`node server.ts`) |
+| `npm start` | Starts the Python FastAPI production server on port 8000 |
+| `npm run dev:legacy-node` | Starts the legacy Node.js/Express backend (`tsx server.ts`) |
 | `npm run preview` | Previews the built Vite bundle |
-| `npm run lint` | Runs `tsc --noEmit` across the codebase |
+| `npm run lint` | Runs `tsc --noEmit` across the frontend codebase |
 | `npm run clean` | Removes `dist` and `server.js` |
 
 ---
@@ -206,27 +233,32 @@ npm start
 
 ```text
 .
-├── server.ts                         # Express server, API routes, SSE, Vite middleware
+├── backend/                          # Python FastAPI backend (primary)
+│   ├── requirements.txt              # Python dependencies
+│   └── app/
+│       ├── main.py                   # FastAPI app, API routes, SSE, static SPA serving
+│       ├── config.py                 # Env & firebase-applet-config.json settings
+│       ├── auth.py                   # Firebase ID token verification + local cs_sess_* sessions
+│       ├── security.py               # Rate limiter, URL validation, AES-256-GCM token vault
+│       ├── store.py                  # Metadata-only local JSON store with ownerUid isolation
+│       ├── scanners/
+│       │   ├── security_scanner.py   # SAST security vulnerability rules
+│       │   ├── secrets_scanner.py    # Secret & credential detection with redaction
+│       │   ├── quality_scanner.py    # Code quality, complexity & reliability checks
+│       │   ├── performance_scanner.py# Static N+1, loop, async-blocking & query checks
+│       │   └── dependency_scanner.py # Manifest parsing + live OSV.dev CVE batch lookup
+│       └── services/
+│           ├── architecture_analyzer.py # File graph, function call graph, layout tree & suggestions
+│           ├── gemini_service.py     # Free-tier Gemini API integration (google-genai SDK)
+│           ├── github_service.py     # GitHub API integration + safe benchmark fixture
+│           ├── ingest_service.py     # Zero-Pull SARIF/JSON normalization & workflow generators
+│           ├── report_service.py     # PDF (ReportLab), HTML, CSV, and JSON report builders
+│           ├── scan_pipeline.py      # 12-stage async scan orchestrator & SSE emitter
+│           └── scoring.py            # Deterministic 0–100 health score engine
 ├── shared/
 │   └── types.ts                      # Shared TypeScript interfaces (Scans, Findings, Graphs, etc.)
-├── server/
-│   ├── middleware/auth.ts            # Firebase ID token verification (no IAM required)
-│   ├── security.ts                   # Rate limiter, headers, URL validation, AES-256-GCM token vault
-│   ├── ai/geminiService.ts           # Free-tier Gemini API integration
-│   ├── scanners/
-│   │   ├── securityScanner.ts        # SAST security vulnerability rules
-│   │   ├── secretsScanner.ts         # Secret & credential detection with redaction
-│   │   ├── qualityScanner.ts         # Code quality, complexity & reliability checks
-│   │   ├── performanceScanner.ts     # Static N+1, loop, async-blocking & query checks
-│   │   └── dependencyScanner.ts      # Manifest parsing + live OSV.dev CVE batch lookup
-│   └── services/
-│       ├── architectureAnalyzer.ts   # File graph, function call graph, layout tree & suggestions
-│       ├── githubService.ts          # GitHub API integration + safe benchmark fixture
-│       ├── ingestService.ts          # Zero-Pull SARIF/JSON normalization & workflow generators
-│       ├── reportService.ts          # PDF, HTML, CSV, and JSON report builders
-│       ├── scanPipeline.ts           # 12-stage async scan orchestrator & SSE emitter
-│       ├── scoringService.ts         # Deterministic 0–100 health score engine
-│       └── storeService.ts           # Metadata-only local persistence with ownerUid isolation
+├── server.ts                         # Legacy Node.js/Express entrypoint (backup)
+├── server/                           # Legacy Node.js/Express backend modules (backup)
 ├── src/
 │   ├── main.tsx                      # App root wrapped in AuthProvider + AuthGate
 │   ├── App.tsx                       # Shell, navigation, account footer, authenticated SSE
@@ -247,7 +279,8 @@ npm start
 ├── firebase-blueprint.json           # Firestore entity blueprint
 ├── firestore.rules                   # Hardened per-owner Firestore security rules
 ├── .env.example                      # Environment variable template
-└── package.json                      # Dependencies & npm scripts
+├── vite.config.ts                    # Vite config with /api proxy to FastAPI (port 8000)
+└── package.json                      # Frontend dependencies & npm scripts
 ```
 
 ---
@@ -255,7 +288,7 @@ npm start
 ## Security Safeguards Summary
 
 - **Zero Source-Code Retention**: Transient source content is wiped from memory immediately after scanning and never written to disk.
-- **No Plaintext Secrets**: Optional GitHub PATs are encrypted in memory with AES-256-GCM; CI/CD ingest tokens are stored only as SHA-256 hashes and verified with `crypto.timingSafeEqual`.
+- **No Plaintext Secrets**: Optional GitHub PATs are encrypted in memory with AES-256-GCM; CI/CD ingest tokens are stored only as SHA-256 hashes and verified with constant-time comparison (`hmac.compare_digest`).
 - **Authenticated Everything**: User endpoints verify Firebase Google ID tokens via `Authorization: Bearer` headers; tokens are never passed in URLs.
 - **Per-User Namespacing**: Repository IDs, scans, findings, suppressions, documents, tokens, and logs are strictly isolated per authenticated UID.
 - **Strict Input Handling**: Safe file path checks, repository URL validation, rate limiting, security response headers, and snippet stripping during SARIF ingestion.
