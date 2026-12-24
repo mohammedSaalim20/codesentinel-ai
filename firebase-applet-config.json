@@ -1,0 +1,12 @@
+{
+  "projectId": "youtube-spotify-agent-505717",
+  "appId": "1:499154152209:web:e05e2fd93a3fc4630d3ab0",
+  "apiKey": "AIzaSyDT93klcTMjmeqd_QlTT0BdGfBhDCmZTX4",
+  "authDomain": "spotify-agent-505717.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-c34d8375-1ce7-43fe-9099-6739308605d7",
+  "storageBucket": "youtube-spotify-agent-505717.firebasestorage.app",
+  "messagingSenderId": "499154152209",
+  "measurementId": "",
+  "oAuthClientId": "499154152209-efv29c21ek92e6qom1st34j66o0hssro.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

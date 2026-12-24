@@ -1,0 +1,358 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'saalim.patil@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Entity Validation Blueprints (Pillar 2 + Pillar 5)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'photoUrl', 'role', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && data.role is string && data.role == 'member'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRepository(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'owner', 'fullName', 'url', 'provider',
+          'defaultBranch', 'selectedBranch', 'latestCommitSha', 'fileCount',
+          'sizeKb', 'languages', 'isPrivate', 'lastUpdated', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'owner', 'fullName', 'url', 'provider',
+          'defaultBranch', 'selectedBranch', 'latestCommitSha', 'fileCount',
+          'sizeKb', 'languages', 'isPrivate', 'lastUpdated', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.owner is string && data.owner.size() >= 1 && data.owner.size() <= 140
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 280
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 500
+        && data.provider is string && data.provider in ['github', 'gitlab', 'bitbucket', 'fixture']
+        && data.defaultBranch is string && data.defaultBranch.size() >= 1 && data.defaultBranch.size() <= 120
+        && data.selectedBranch is string && data.selectedBranch.size() >= 1 && data.selectedBranch.size() <= 120
+        && data.latestCommitSha is string && data.latestCommitSha.size() >= 1 && data.latestCommitSha.size() <= 64
+        && data.fileCount is number && data.fileCount >= 0 && data.fileCount <= 500000
+        && data.sizeKb is number && data.sizeKb >= 0 && data.sizeKb <= 10000000
+        && data.languages is list && data.languages.size() <= 20
+        && (data.languages.size() == 0 || (data.languages[0] is string && data.languages[0].size() <= 64))
+        && data.isPrivate is bool
+        && data.lastUpdated is string && data.lastUpdated.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScanRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'repoId', 'repoFullName', 'branch', 'commitSha', 'scanMode',
+          'aiEnabled', 'status', 'overallScore', 'securityScore', 'reliabilityScore',
+          'performanceScore', 'dependencyScore', 'totalFindings', 'criticalCount',
+          'highCount', 'mediumCount', 'lowCount', 'infoCount', 'filesScanned',
+          'durationMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'repoId', 'repoFullName', 'branch', 'commitSha', 'scanMode',
+          'aiEnabled', 'status', 'overallScore', 'securityScore', 'reliabilityScore',
+          'performanceScore', 'dependencyScore', 'totalFindings', 'criticalCount',
+          'highCount', 'mediumCount', 'lowCount', 'infoCount', 'filesScanned',
+          'durationMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.repoId is string && isValidId(data.repoId)
+        && data.repoFullName is string && data.repoFullName.size() >= 1 && data.repoFullName.size() <= 280
+        && data.branch is string && data.branch.size() >= 1 && data.branch.size() <= 120
+        && data.commitSha is string && data.commitSha.size() >= 1 && data.commitSha.size() <= 64
+        && data.scanMode is string && data.scanMode in ['full', 'incremental', 'pr']
+        && data.aiEnabled is bool
+        && data.status is string && data.status in ['queued', 'running', 'completed', 'failed', 'cancelled']
+        && data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 100
+        && data.securityScore is number && data.securityScore >= 0 && data.securityScore <= 100
+        && data.reliabilityScore is number && data.reliabilityScore >= 0 && data.reliabilityScore <= 100
+        && data.performanceScore is number && data.performanceScore >= 0 && data.performanceScore <= 100
+        && data.dependencyScore is number && data.dependencyScore >= 0 && data.dependencyScore <= 100
+        && data.totalFindings is number && data.totalFindings >= 0
+        && data.criticalCount is number && data.criticalCount >= 0
+        && data.highCount is number && data.highCount >= 0
+        && data.mediumCount is number && data.mediumCount >= 0
+        && data.lowCount is number && data.lowCount >= 0
+        && data.infoCount is number && data.infoCount >= 0
+        && data.filesScanned is number && data.filesScanned >= 0
+        && data.durationMs is number && data.durationMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFindingRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'repoId', 'scanId', 'fingerprint', 'category', 'title',
+          'description', 'severity', 'confidence', 'status', 'repoFullName',
+          'branch', 'commitSha', 'filePath', 'startLine', 'endLine', 'codeSnippet',
+          'detectionMethod', 'scannerName', 'vulnerabilityId', 'potentialImpact',
+          'recommendedSolution', 'suggestedCode', 'referenceUrl', 'priorityScore',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'repoId', 'scanId', 'fingerprint', 'category', 'title',
+          'description', 'severity', 'confidence', 'status', 'repoFullName',
+          'branch', 'commitSha', 'filePath', 'startLine', 'endLine', 'codeSnippet',
+          'detectionMethod', 'scannerName', 'vulnerabilityId', 'potentialImpact',
+          'recommendedSolution', 'suggestedCode', 'referenceUrl', 'priorityScore',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.repoId is string && isValidId(data.repoId)
+        && data.scanId is string && isValidId(data.scanId)
+        && data.fingerprint is string && data.fingerprint.size() >= 1 && data.fingerprint.size() <= 128
+        && data.category is string && data.category in ['Security', 'Secrets', 'Code Quality', 'Performance', 'Dependency']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.description is string && data.description.size() <= 2500
+        && data.severity is string && data.severity in ['Critical', 'High', 'Medium', 'Low', 'Informational']
+        && data.confidence is string && data.confidence in ['High', 'Medium', 'Low']
+        && data.status is string && data.status in ['Open', 'In Progress', 'Fixed', 'Accepted Risk', 'False Positive']
+        && data.repoFullName is string && data.repoFullName.size() <= 280
+        && data.branch is string && data.branch.size() <= 120
+        && data.commitSha is string && data.commitSha.size() <= 64
+        && data.filePath is string && data.filePath.size() <= 400
+        && data.startLine is number && data.startLine >= 0
+        && data.endLine is number && data.endLine >= 0
+        && data.codeSnippet is string && data.codeSnippet.size() <= 4000
+        && data.detectionMethod is string && data.detectionMethod in ['static', 'ai-inferred', 'runtime-measured', 'osv-advisory']
+        && data.scannerName is string && data.scannerName.size() <= 120
+        && data.vulnerabilityId is string && data.vulnerabilityId.size() <= 120
+        && data.potentialImpact is string && data.potentialImpact.size() <= 1500
+        && data.recommendedSolution is string && data.recommendedSolution.size() <= 2000
+        && data.suggestedCode is string && data.suggestedCode.size() <= 4000
+        && data.referenceUrl is string && data.referenceUrl.size() <= 500
+        && data.priorityScore is number && data.priorityScore >= 0 && data.priorityScore <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditDocument(data) {
+      return data.keys().hasAll([
+          'ownerId', 'fileName', 'mimeType', 'sizeBytes', 'summary',
+          'riskCount', 'extractedControls', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fileName', 'mimeType', 'sizeBytes', 'summary',
+          'riskCount', 'extractedControls', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 240
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 52428800
+        && data.summary is string && data.summary.size() <= 5000
+        && data.riskCount is number && data.riskCount >= 0
+        && data.extractedControls is list && data.extractedControls.size() <= 30
+        && (data.extractedControls.size() == 0 || (data.extractedControls[0] is string && data.extractedControls[0].size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFalsePositiveRule(data) {
+      return data.keys().hasAll(['ownerId', 'repoId', 'fingerprint', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'repoId', 'fingerprint', 'reason', 'createdAt'])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.repoId is string && isValidId(data.repoId)
+        && data.fingerprint is string && data.fingerprint.size() >= 1 && data.fingerprint.size() <= 128
+        && data.reason is string && data.reason.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // Collection: /users/{userId} (PII strictly isolated to owner/admin; no list)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().role == existing().role
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Collection: /repositories/{repoId}
+    match /repositories/{repoId} {
+      allow get: if isValidId(repoId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(repoId)
+        && isVerifiedUser()
+        && isValidRepository(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(repoId)
+        && isValidRepository(incoming())
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'selectedBranch', 'latestCommitSha', 'fileCount', 'sizeKb',
+              'languages', 'lastUpdated', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(repoId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Collection: /scans/{scanId}
+    match /scans/{scanId} {
+      allow get: if isValidId(scanId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(scanId)
+        && isVerifiedUser()
+        && isValidScanRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/repositories/$(incoming().repoId))
+        && get(/databases/$(database)/documents/repositories/$(incoming().repoId)).data.ownerId == request.auth.uid;
+      allow update: if isValidId(scanId)
+        && isValidScanRecord(incoming())
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerId)
+            && !(existing().status in ['completed', 'failed', 'cancelled'])
+            && incoming().ownerId == existing().ownerId
+            && incoming().repoId == existing().repoId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'overallScore', 'securityScore', 'reliabilityScore',
+              'performanceScore', 'dependencyScore', 'totalFindings',
+              'criticalCount', 'highCount', 'mediumCount', 'lowCount',
+              'infoCount', 'filesScanned', 'durationMs', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(scanId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Collection: /findings/{findingId}
+    match /findings/{findingId} {
+      allow get: if isValidId(findingId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(findingId)
+        && isVerifiedUser()
+        && isValidFindingRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/repositories/$(incoming().repoId))
+        && get(/databases/$(database)/documents/repositories/$(incoming().repoId)).data.ownerId == request.auth.uid;
+      allow update: if isValidId(findingId)
+        && isValidFindingRecord(incoming())
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().repoId == existing().repoId
+            && incoming().scanId == existing().scanId
+            && incoming().fingerprint == existing().fingerprint
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(findingId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Collection: /auditDocs/{docId}
+    match /auditDocs/{docId} {
+      allow get: if isValidId(docId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId)
+        && isVerifiedUser()
+        && isValidAuditDocument(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && isValidAuditDocument(incoming())
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['summary', 'riskCount', 'extractedControls', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(docId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Collection: /falsePositives/{fpId}
+    match /falsePositives/{fpId} {
+      allow get: if isValidId(fpId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(fpId)
+        && isVerifiedUser()
+        && isValidFalsePositiveRule(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/repositories/$(incoming().repoId))
+        && get(/databases/$(database)/documents/repositories/$(incoming().repoId)).data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(fpId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+  }
+}

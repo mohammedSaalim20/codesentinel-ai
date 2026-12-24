@@ -1,0 +1,6 @@
+{
+  "name": "CodeSentinel AI",
+  "description": "Free full-stack AI-powered code security, quality, performance, and dependency analysis platform with live OSV scanning, Plotly analytics, and Gemini remediation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
