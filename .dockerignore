@@ -1,0 +1,11 @@
+.git
+.github
+.env
+node_modules
+backend/.venv
+backend/tests
+src/services/*.test.ts
+data
+dist
+__pycache__
+*.pyc
